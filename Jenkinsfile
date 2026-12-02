@@ -40,7 +40,12 @@ pipeline {
     UV_PYTHON_PREFERENCE = 'only-managed'
     NPM_CONFIG_REGISTRY  = 'https://registry.npmmirror.com'
     DEPLOY_KEY           = '/var/jenkins_home/.ssh/jenkins_deploy'
-    DEPLOY_HOST          = 'host.containers.internal'
+    // DEPLOY_HOST 由 Jenkins 全局环境变量提供（Manage Jenkins → System → Global properties
+    // → Environment variables），不要写死在这里：
+    //  · 仓库已做过内网地址脱敏，不应把部署机 IP 提交进代码；
+    //  · podman 6.x 的 pasta 网络不再把 host.containers.internal 映射到宿主机
+    //    （实测解析为 169.254.1.2 且不可达），写死该别名会让 Deploy 阶段 ssh 超时。
+    // 缺失时 Toolchain 阶段直接失败并给出提示。
   }
 
   triggers {
@@ -53,6 +58,8 @@ pipeline {
       steps {
         sh '''
           set -e
+          # 部署机地址由 Jenkins 全局环境变量注入；缺失时立刻失败，避免带病跑到 Deploy 才报 ssh 超时
+          : "${DEPLOY_HOST:?DEPLOY_HOST 未配置：Jenkins → 系统 → 全局属性 → 环境变量，值应为 Jenkins 宿主机可达地址}"
           # 清掉上一次构建的门禁/测试/部署产物，避免本次跳过时误报
           rm -rf reports/gates
           rm -f reports/pytest.xml reports/vitest.xml reports/deploy.log \
@@ -62,7 +69,7 @@ pipeline {
           uv --version && node -v && npm -v
           # CPython 由 uv 托管；缺失时才走宿主代理下载（装过一次就命中缓存）
           if ! uv python find 3.12 >/dev/null 2>&1; then
-            HTTPS_PROXY=http://host.containers.internal:12450 uv python install 3.12
+            HTTPS_PROXY="http://${DEPLOY_HOST}:12450" uv python install 3.12
           fi
         '''
       }
